@@ -1,67 +1,52 @@
-const db = require('./database');
-
-class BookingService {
-
-  createBooking(userId, date) {
-
-    const user = db.getUserById(userId);
-
-    if (!user) {
-      throw new Error("User not found");
+export class BookingService {
+    constructor(database) {
+        this.db = database;
+        this.BOOKING_LIMIT = 3; // Максимум активних бронювань для user
     }
 
-    if (!user.active) {
-      throw new Error("User is inactive");
+    bookDesk(userId, deskId, date) {
+        const user = this.db.getUser(userId);
+        if (!user) throw new Error('Користувача не знайдено');
+        if (user.status === 'banned') throw new Error('Акаунт заблоковано');
+
+        // Перевірка дати (не можна бронювати в минулому)
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+    if (new Date(date) < today) throw new Error('Невірна дата бронювання');
+
+        // Перевірка ліміту для звичайних користувачів
+        if (user.role !== 'admin') {
+            const activeBookings = this.db.getActiveUserBookings(userId);
+            if (activeBookings.length >= this.BOOKING_LIMIT) {
+                throw new Error('Перевищено ліміт бронювань');
+            }
+        }
+
+        // Перевірка конфлікту (чи не зайняте місце)
+        const conflict = this.db.getBookingByDeskAndDate(deskId, date);
+        if (conflict) throw new Error('Місце вже зайняте на цю дату');
+
+        return this.db.saveBooking({
+            userId,
+            deskId,
+            date,
+            status: 'pending' // Статус за замовчуванням
+        });
     }
 
-    const bookingDate = new Date(date);
-    const now = new Date();
+    cancelBooking(requesterId, bookingId) {
+        const requester = this.db.getUser(requesterId);
+        const booking = this.db.getBookingById(bookingId);
 
-    if (bookingDate < now) {
-      throw new Error("Cannot book past date");
+        if (!requester) throw new Error('Користувача не знайдено');
+        if (!booking) throw new Error('Бронювання не знайдено');
+
+        // Авторизація: скасувати може або власник, або адмін
+        if (booking.userId !== requesterId && requester.role !== 'admin') {
+            throw new Error('Немає прав для скасування цього бронювання');
+        }
+
+        this.db.updateBookingStatus(bookingId, 'cancelled');
+        return 'Бронювання успішно скасовано';
     }
-
-    const userBookings = db.getBookings()
-      .filter(b => b.userId === userId && b.status !== 'cancelled');
-
-    if (userBookings.length >= 3) {
-      throw new Error("Booking limit exceeded");
-    }
-
-    const conflict = db.getBookings()
-      .find(b => b.date === date && b.status !== 'cancelled');
-
-    if (conflict) {
-      throw new Error("Slot already booked");
-    }
-
-    const booking = {
-      id: Date.now(),
-      userId,
-      date,
-      status: 'pending'
-    };
-
-    db.addBooking(booking);
-
-    return booking;
-  }
-
-  confirmBooking(bookingId, adminRole) {
-    if (adminRole !== 'admin') {
-      throw new Error("Unauthorized");
-    }
-
-    const booking = db.getBookings()
-      .find(b => b.id === bookingId);
-
-    if (!booking) {
-      throw new Error("Booking not found");
-    }
-
-    booking.status = 'confirmed';
-    return booking;
-  }
 }
-
-module.exports = new BookingService();

@@ -1,14 +1,30 @@
-const request = require('supertest');
-const app = require('../src/server'); 
+import { describe, it, expect, beforeEach } from 'vitest';
+import { FakeDB } from '../src/database.js';
+import { BookingService } from '../src/bookingService.js';
 
-describe('Integration Tests for Booking API', () => {
-    test('POST /bookings має повертати статус 201', async () => {
-        const res = await request(app)
-            .post('/bookings')
-            .send({ userId: 1, date: '2026-12-01' });
+describe('Integration Tests: DB + BookingService', () => {
+    let db, service;
 
-        expect(res.statusCode).toBe(201);
-        expect(res.body).toHaveProperty('id');
-        expect(res.body.status).toBe('pending');
+    beforeEach(() => {
+        db = new FakeDB();
+        service = new BookingService(db);
+    });
+
+    it('Повний цикл: від створення до скасування зі зміною статусів', () => {
+        // 1. Користувач (ID: 1) бронює місце
+        const booking = service.bookDesk(1, 'OpenSpace-1', '2030-05-05');
+        expect(booking.status).toBe('pending');
+        expect(db.bookings.length).toBe(1);
+
+        // 2. Скасування бронювання
+        service.cancelBooking(1, booking.id);
+        
+        // 3. Перевірка статусу в базі
+        const updatedBooking = db.getBookingById(booking.id);
+        expect(updatedBooking.status).toBe('cancelled');
+        
+        // 4. Перевірка, що ліміт звільнився
+        const active = db.getActiveUserBookings(1);
+        expect(active.length).toBe(0);
     });
 });

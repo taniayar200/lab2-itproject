@@ -1,103 +1,88 @@
-const bookingService = require('../src/bookingService');
-const db = require('../src/database'); // Виправили шлях тут!
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { BookingService } from '../src/bookingService.js';
 
-// Виправили шлях і тут!
-jest.mock('../src/database', () => ({
-    getUserById: jest.fn(),
-    getBookings: jest.fn(),
-    addBooking: jest.fn()
-}));
+describe('BookingService - Business Logic (Unit Tests)', () => {
+    let bookingService;
+    let mockDb;
 
-describe('BookingService Unit Tests', () => {
-    
     beforeEach(() => {
-        jest.clearAllMocks();
+        // Створюємо Mock бази даних
+        mockDb = {
+            getUser: vi.fn(),
+            getActiveUserBookings: vi.fn(),
+            getBookingByDeskAndDate: vi.fn(),
+            getBookingById: vi.fn(),
+            saveBooking: vi.fn(),
+            updateBookingStatus: vi.fn()
+        };
+        bookingService = new BookingService(mockDb);
     });
 
-    test('успішно створює бронювання для активного юзера', () => {
-        db.getUserById.mockReturnValue({ id: 1, active: true });
-        db.getBookings.mockReturnValue([]); 
+    it('1. Успішне бронювання місця (Pending статус)', () => {
+        mockDb.getUser.mockReturnValue({ id: 1, role: 'user', status: 'active' });
+        mockDb.getActiveUserBookings.mockReturnValue([]);
+        mockDb.getBookingByDeskAndDate.mockReturnValue(undefined); // Місце вільне
+        mockDb.saveBooking.mockImplementation(data => ({ ...data, id: 100 }));
 
-        const futureDate = new Date();
-        futureDate.setDate(futureDate.getDate() + 5); 
-
-        const result = bookingService.createBooking(1, futureDate.toISOString());
-
-        expect(result.userId).toBe(1);
+        const result = bookingService.bookDesk(1, 'Desk-A', '2030-01-01');
+        
         expect(result.status).toBe('pending');
-        expect(db.addBooking).toHaveBeenCalledWith(result); 
+        expect(mockDb.saveBooking).toHaveBeenCalled();
     });
 
-    test('викидає помилку, якщо юзера не знайдено', () => {
-        db.getUserById.mockReturnValue(null); 
+    it('2. Блокування створення для Banned користувачів', () => {
+        mockDb.getUser.mockReturnValue({ id: 3, role: 'user', status: 'banned' });
 
-        expect(() => {
-            bookingService.createBooking(99, '2026-12-01');
-        }).toThrow("User not found");
+        expect(() => bookingService.bookDesk(3, 'Desk-A', '2030-01-01'))
+            .toThrow('Акаунт заблоковано');
     });
 
-    test('викидає помилку, якщо юзер неактивний', () => {
-        db.getUserById.mockReturnValue({ id: 2, active: false }); 
+    it('3. Помилка при спробі забронювати минулу дату', () => {
+        mockDb.getUser.mockReturnValue({ id: 1, role: 'user', status: 'active' });
 
-        expect(() => {
-            const futureDate = new Date();
-            futureDate.setDate(futureDate.getDate() + 5);
-            bookingService.createBooking(2, futureDate.toISOString());
-        }).toThrow("User is inactive");
+        expect(() => bookingService.bookDesk(1, 'Desk-A', '2000-01-01'))
+            .toThrow('Невірна дата бронювання');
     });
 
-    test('викидає помилку при спробі забронювати минулу дату', () => {
-        db.getUserById.mockReturnValue({ id: 1, active: true });
-        
-        expect(() => {
-            bookingService.createBooking(1, '2020-01-01');
-        }).toThrow("Cannot book past date");
+    it('4. Перевірка ліміту бронювань для звичайного користувача', () => {
+        mockDb.getUser.mockReturnValue({ id: 1, role: 'user', status: 'active' });
+        mockDb.getActiveUserBookings.mockReturnValue([{}, {}, {}]); // Вже є 3 бронювання
+
+        expect(() => bookingService.bookDesk(1, 'Desk-A', '2030-01-01'))
+            .toThrow('Перевищено ліміт бронювань');
     });
 
-    test('викидає помилку, якщо перевищено ліміт бронювань (3 або більше)', () => {
-        db.getUserById.mockReturnValue({ id: 1, active: true });
-        db.getBookings.mockReturnValue([
-            { userId: 1, status: 'pending' },
-            { userId: 1, status: 'confirmed' },
-            { userId: 1, status: 'pending' }
-        ]);
+    it('5. Конфлікт дат: місце вже зайняте', () => {
+        mockDb.getUser.mockReturnValue({ id: 1, role: 'user', status: 'active' });
+        mockDb.getActiveUserBookings.mockReturnValue([]);
+        mockDb.getBookingByDeskAndDate.mockReturnValue({ id: 99 }); // Хтось вже зайняв
 
-        const futureDate = new Date();
-        futureDate.setDate(futureDate.getDate() + 5);
-
-        expect(() => {
-            bookingService.createBooking(1, futureDate.toISOString());
-        }).toThrow("Booking limit exceeded");
+        expect(() => bookingService.bookDesk(1, 'Desk-A', '2030-01-01'))
+            .toThrow('Місце вже зайняте на цю дату');
     });
 
-    test('викидає помилку, якщо слот вже зайнятий (конфлікт дат)', () => {
-        db.getUserById.mockReturnValue({ id: 1, active: true });
-        
-        const targetDate = new Date();
-        targetDate.setDate(targetDate.getDate() + 5);
-        const dateString = targetDate.toISOString();
+    it('6. Скасування свого бронювання успішне', () => {
+        mockDb.getUser.mockReturnValue({ id: 1, role: 'user' });
+        mockDb.getBookingById.mockReturnValue({ id: 100, userId: 1 });
 
-        db.getBookings.mockReturnValue([
-            { date: dateString, status: 'confirmed' }
-        ]);
-
-        expect(() => {
-            bookingService.createBooking(1, dateString);
-        }).toThrow("Slot already booked");
+        const result = bookingService.cancelBooking(1, 100);
+        expect(result).toBe('Бронювання успішно скасовано');
+        expect(mockDb.updateBookingStatus).toHaveBeenCalledWith(100, 'cancelled');
     });
 
-    test('успішно підтверджує бронювання адміністратором', () => {
-        const mockBooking = { id: 123, status: 'pending' };
-        db.getBookings.mockReturnValue([mockBooking]);
+    it('7. Заборона скасування чужого бронювання (якщо не адмін)', () => {
+        mockDb.getUser.mockReturnValue({ id: 1, role: 'user' });
+        mockDb.getBookingById.mockReturnValue({ id: 100, userId: 2 }); // Бронь іншого юзера
 
-        const result = bookingService.confirmBooking(123, 'admin');
-
-        expect(result.status).toBe('confirmed');
+        expect(() => bookingService.cancelBooking(1, 100))
+            .toThrow('Немає прав для скасування цього бронювання');
     });
 
-    test('забороняє підтвердження звичайним користувачам (не admin)', () => {
-        expect(() => {
-            bookingService.confirmBooking(123, 'student');
-        }).toThrow("Unauthorized");
+    it('8. Адмін може скасувати чуже бронювання', () => {
+        mockDb.getUser.mockReturnValue({ id: 2, role: 'admin' });
+        mockDb.getBookingById.mockReturnValue({ id: 100, userId: 1 });
+
+        const result = bookingService.cancelBooking(2, 100);
+        expect(result).toBe('Бронювання успішно скасовано');
     });
 });
