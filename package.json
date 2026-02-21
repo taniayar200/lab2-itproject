@@ -1,0 +1,28 @@
+{
+  "name": "lab2-booking-system",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+"scripts": {
+    "test:unit": "jest tests/booking.test.js",
+    "test:integration": "jest tests/integration.test.js",
+    "test:coverage": "jest tests/ --coverage",
+    "test:e2e": "playwright test e2e/",
+    "test": "npm run test:unit && npm run test:integration"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@playwright/test": "^1.58.2",
+    "jest": "^30.2.0",
+    "supertest": "^7.2.2"
+  },
+  "dependencies": {
+    "express": "^5.2.1"
+  }
+}
